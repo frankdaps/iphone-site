@@ -1,0 +1,120 @@
+import { createFileRoute, useRouter } from "@tanstack/react-router";
+import { useState, type FormEvent } from "react";
+import { formatWhen } from "@/lib/copy";
+import { getAdmin, setPostVisibility, signInAdmin, signOutAdmin } from "@/lib/slot.functions";
+import { ErrorNote, Shell } from "@/components/shell";
+
+export const Route = createFileRoute("/admin")({
+  loader: () => getAdmin(),
+  head: () => ({ meta: [{ title: "Админ — Зачем iPhone" }] }),
+  component: AdminPage,
+});
+
+function AdminPage() {
+  const data = Route.useLoaderData();
+  const router = useRouter();
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+
+  async function onLogin(event: FormEvent) {
+    event.preventDefault();
+    setPending(true);
+    setError(null);
+    const result = await signInAdmin({ data: { password } });
+    setPending(false);
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+    setPassword("");
+    await router.invalidate();
+  }
+
+  async function onLogout() {
+    await signOutAdmin();
+    await router.invalidate();
+  }
+
+  async function onToggle(postId: string) {
+    setError(null);
+    const result = await setPostVisibility({ data: { postId } });
+    if (!result.ok) setError(result.error);
+    await router.invalidate();
+  }
+
+  return (
+    <Shell>
+      <div className="flex flex-col gap-5">
+        <div className="flex items-end justify-between gap-4">
+          <h1 className="text-4xl font-semibold">Админ</h1>
+          {data.authed ? (
+            <button
+              type="button"
+              onClick={onLogout}
+              className="inline-flex min-h-11 items-center rounded-xl border border-line px-3 text-sm"
+            >
+              Выйти
+            </button>
+          ) : null}
+        </div>
+        {error ? <ErrorNote>{error}</ErrorNote> : null}
+        {!data.authed ? (
+          <form onSubmit={onLogin} className="flex flex-col gap-3">
+            <label className="flex flex-col gap-2 text-sm font-medium">
+              Пароль
+              <input
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                autoComplete="current-password"
+                className="min-h-11 rounded-xl border border-line bg-surface-2 px-3 font-normal"
+              />
+            </label>
+            {data.defaultPassword ? (
+              <p className="text-sm text-muted">
+                Пароль предпросмотра: <span className="font-medium text-fg">{data.defaultPassword}</span>
+              </p>
+            ) : null}
+            <button
+              type="submit"
+              disabled={pending}
+              className="inline-flex min-h-11 items-center justify-center rounded-xl bg-accent px-4 font-semibold text-accent-ink disabled:opacity-60"
+            >
+              Войти
+            </button>
+          </form>
+        ) : data.posts.length === 0 ? (
+          <p className="text-muted">Постов ещё нет.</p>
+        ) : (
+          <ul className="flex flex-col gap-3">
+            {data.posts.map((post) => (
+              <li key={post.id} className="rounded-2xl border border-line bg-surface p-5">
+                <p className="text-sm text-muted">{post.status === "visible" ? "В ленте" : "Скрыт"}</p>
+                <p className="mt-2 whitespace-pre-wrap break-words">{post.story}</p>
+                <a
+                  href={post.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="mt-3 block break-all text-sm text-accent"
+                >
+                  {post.url}
+                </a>
+                <time className="mt-1 block text-sm text-muted tabular-nums" dateTime={post.createdAt}>
+                  {formatWhen(post.createdAt)}
+                </time>
+                <button
+                  type="button"
+                  onClick={() => onToggle(post.id)}
+                  className="mt-4 inline-flex min-h-11 items-center rounded-xl border border-line px-4 text-sm font-medium"
+                >
+                  {post.status === "visible" ? "Скрыть" : "Показать"}
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Shell>
+  );
+}
