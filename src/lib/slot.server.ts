@@ -1,5 +1,5 @@
 import { getSql } from "@/lib/db";
-import { normalizeUrl } from "@/lib/url";
+import { CHEST_TEXT_LINK_ERROR, containsLink, normalizeUrl } from "@/lib/url";
 import { cooldownText } from "@/lib/copy";
 import {
   adminUsesDefault,
@@ -17,7 +17,6 @@ export type PostCard = {
   story: string;
   url: string;
   createdAt: string;
-  expiresAt: string | null;
 };
 
 export type FeedPayload = {
@@ -35,11 +34,9 @@ export type ChestCard = {
   description: string | null;
   url: string;
   createdAt: string;
-  expiresAt: string | null;
 };
 
 export type ChestsPayload = {
-  mine: boolean;
   hasPost: boolean;
   chests: ChestCard[];
 };
@@ -94,12 +91,6 @@ function validateUrl(raw: string): string | null {
   return parsed.toString();
 }
 
-const LINK_TTL_MS = 10 * 60 * 1000;
-
-function asBool(value: unknown): boolean {
-  return value === true || value === "t" || value === "true" || value === 1;
-}
-
 function isUuid(value: string | null): value is string {
   return Boolean(value && /^[0-9a-f-]{36}$/i.test(value));
 }
@@ -114,29 +105,17 @@ function safeHttp(raw: string): string | null {
   }
 }
 
-function expiresAtFrom(clicked: unknown, paired: boolean): string | null {
-  if (!paired) return null;
-  const iso = asIso(clicked);
-  if (!iso) return null;
-  const time = new Date(iso).getTime();
-  if (!Number.isFinite(time)) return null;
-  return new Date(time + LINK_TTL_MS).toISOString();
-}
-
-async function sweepExpiredPosts(): Promise<void> {
-  const sql = await getSql();
-  await sql`
-    delete from posts p
-    where p.first_link_click_at is not null
-      and p.first_link_click_at <= now() - interval '10 minutes'
-      and exists (select 1 from chests c where c.user_id = p.user_id)
-  `;
+function sameLink(stored: string, normalized: string, raw: string): boolean {
+  try {
+    return normalizeUrl(stored) === normalized;
+  } catch {
+    return stored.trim() === raw.trim();
+  }
 }
 
 const DEFAULT_REFERRAL_URL = "https://market.yandex.ru/cc/BtsGFu";
 
 async function userHasPost(userId: string): Promise<boolean> {
-  await sweepExpiredPosts();
   const sql = await getSql();
   const rows = await sql<{ id: string }>`
     select id::text as id from posts where user_id = ${userId}::uuid limit 1
@@ -183,23 +162,14 @@ async function slotState(userId: string): Promise<{
 
 export async function loadFeed(): Promise<FeedPayload> {
   const { id } = await ensureUser();
-  await sweepExpiredPosts();
   const sql = await getSql();
   const rows = await sql<{
     id: string;
     story: string;
     url: string;
     created_at: unknown;
-    first_link_click_at: unknown;
-    paired: unknown;
   }>`
-    select
-      p.id::text as id,
-      p.story,
-      p.url,
-      p.created_at,
-      p.first_link_click_at,
-      exists(select 1 from chests c where c.user_id = p.user_id) as paired
+    select p.id::text as id, p.story, p.url, p.created_at
     from random_visible_posts(50) p
   `;
   const slot = await slotState(id);
@@ -209,7 +179,6 @@ export async function loadFeed(): Promise<FeedPayload> {
       story: row.story,
       url: row.url,
       createdAt: asIso(row.created_at),
-      expiresAt: expiresAtFrom(row.first_link_click_at, asBool(row.paired)),
     })),
     canPost: slot.canPost,
     awaiting: slot.awaiting,
@@ -291,50 +260,29 @@ export async function handleOutbound(request: Request): Promise<Response> {
   const current = new URL(request.url);
   const postId = current.searchParams.get("post");
   const chestId = current.searchParams.get("chest");
-  await sweepExpiredPosts();
   const sql = await getSql();
 
   if (isUuid(postId)) {
-    const rows = await sql<{ url: string; paired: unknown }>`
-      select
-        url,
-        exists(select 1 from chests c where c.user_id = posts.user_id) as paired
-      from posts
+    const rows = await sql<{ url: string }>`
+      select url from posts
       where id = ${postId}::uuid
         and status = 'visible'
       limit 1
     `;
     const target = rows[0] ? safeHttp(rows[0].url) : null;
     if (!target) return redirectTo(new URL("/", request.url).toString(), null);
-    if (asBool(rows[0].paired)) {
-      await sql`
-        update posts
-        set first_link_click_at = now()
-        where id = ${postId}::uuid
-          and first_link_click_at is null
-          and exists (select 1 from chests c where c.user_id = posts.user_id)
-      `;
-    }
     return redirectTo(target, null);
   }
 
   if (isUuid(chestId)) {
-    const rows = await sql<{ url: string; user_id: string }>`
-      select url, user_id::text as user_id
-      from chests
+    const rows = await sql<{ url: string }>`
+      select url from chests
       where id = ${chestId}::uuid
         and status = 'visible'
       limit 1
     `;
     const target = rows[0] ? safeHttp(rows[0].url) : null;
     if (!target) return redirectTo(new URL("/chests", request.url).toString(), null);
-    await sql`
-      update posts
-      set first_link_click_at = now()
-      where user_id = ${rows[0].user_id}::uuid
-        and first_link_click_at is null
-        and exists (select 1 from chests c where c.user_id = posts.user_id)
-    `;
     return redirectTo(target, null);
   }
 
@@ -422,8 +370,8 @@ export async function createPost(input: { story: string; url: string }): Promise
   }
 }
 
-const MATCHING_POST =
-  "Ссылка сундука не должна совпадать со ссылкой из твоего поста. Укажи другую ссылку.";
+const DUPLICATE_CHEST_URL =
+  "Эта ссылка уже используется. Укажи другую ссылку — она не должна совпадать со ссылкой из твоего поста или предыдущих сундуков.";
 
 function cleanTitle(raw: string): string | null {
   const title = raw.trim();
@@ -440,7 +388,6 @@ function cleanDescription(raw: string): string | null | false {
 
 export async function loadChests(): Promise<ChestsPayload> {
   const { id } = await ensureUser();
-  await sweepExpiredPosts();
   const sql = await getSql();
   const rows = await sql<{
     id: string;
@@ -448,26 +395,14 @@ export async function loadChests(): Promise<ChestsPayload> {
     description: string | null;
     url: string;
     created_at: unknown;
-    first_link_click_at: unknown;
   }>`
-    select
-      c.id::text as id,
-      c.title,
-      c.description,
-      c.url,
-      c.created_at,
-      p.first_link_click_at
+    select c.id::text as id, c.title, c.description, c.url, c.created_at
     from random_visible_chests(50) c
-    left join posts p on p.user_id = c.user_id
-  `;
-  const mine = await sql<{ id: string }>`
-    select id::text as id from chests where user_id = ${id}::uuid limit 1
   `;
   const post = await sql<{ id: string }>`
     select id::text as id from posts where user_id = ${id}::uuid limit 1
   `;
   return {
-    mine: Boolean(mine[0]),
     hasPost: Boolean(post[0]),
     chests: rows.map((row) => ({
       id: row.id,
@@ -475,22 +410,17 @@ export async function loadChests(): Promise<ChestsPayload> {
       description: row.description ? asText(row.description) : null,
       url: row.url,
       createdAt: asIso(row.created_at),
-      expiresAt: expiresAtFrom(row.first_link_click_at, row.first_link_click_at != null),
     })),
   };
 }
 
-export async function loadChestForm(): Promise<{ mine: boolean; hasPost: boolean }> {
+export async function loadChestForm(): Promise<{ hasPost: boolean }> {
   const { id } = await ensureUser();
-  await sweepExpiredPosts();
   const sql = await getSql();
-  const chests = await sql<{ id: string }>`
-    select id::text as id from chests where user_id = ${id}::uuid limit 1
-  `;
   const posts = await sql<{ id: string }>`
     select id::text as id from posts where user_id = ${id}::uuid limit 1
   `;
-  return { mine: Boolean(chests[0]), hasPost: Boolean(posts[0]) };
+  return { hasPost: Boolean(posts[0]) };
 }
 
 export async function createChest(input: {
@@ -502,6 +432,9 @@ export async function createChest(input: {
   if (!title) return { ok: false, error: "Название — от 3 до 120 символов." };
   const description = cleanDescription(input.description);
   if (description === false) return { ok: false, error: "Описание — до 500 символов." };
+  if (containsLink(title) || (description !== null && containsLink(description))) {
+    return { ok: false, error: CHEST_TEXT_LINK_ERROR };
+  }
   let url: string;
   try {
     url = normalizeUrl(input.url);
@@ -513,33 +446,18 @@ export async function createChest(input: {
   }
 
   const { id } = await ensureUser();
-  await sweepExpiredPosts();
   const sql = await getSql();
-  const own = await sql<{ id: string }>`
-    select id::text as id from chests where user_id = ${id}::uuid limit 1
-  `;
-  if (own[0]) return { ok: false, error: "Ты уже разместил сундук" };
-
   const posts = await sql<{ url: string }>`
     select url from posts where user_id = ${id}::uuid limit 1
   `;
   if (!posts[0]) return { ok: false, error: "Сначала размести пост" };
-  try {
-    if (normalizeUrl(posts[0].url) === url) return { ok: false, error: MATCHING_POST };
-  } catch {
-    if (posts[0].url.trim() === input.url.trim()) return { ok: false, error: MATCHING_POST };
-  }
-
-  const visible = await sql<{ url: string }>`
-    select url from chests where status = 'visible'
+  const ownChests = await sql<{ url: string }>`
+    select url from chests where user_id = ${id}::uuid
   `;
-  for (const row of visible) {
-    try {
-      if (normalizeUrl(row.url) === url) return { ok: false, error: "Такая ссылка на сундук уже есть" };
-    } catch {
-      continue;
-    }
-  }
+  const taken = [posts[0].url, ...ownChests.map((row) => row.url)].some((stored) =>
+    sameLink(stored, url, input.url),
+  );
+  if (taken) return { ok: false, error: DUPLICATE_CHEST_URL };
 
   try {
     const rows = await sql<{ id: string }>`
@@ -550,7 +468,7 @@ export async function createChest(input: {
     if (!rows[0]) return { ok: false, error: "Не получилось сохранить сундук" };
     return { ok: true };
   } catch (error) {
-    if (isUniqueViolation(error)) return { ok: false, error: "Ты уже разместил сундук" };
+    if (isUniqueViolation(error)) return { ok: false, error: "Не получилось сохранить сундук" };
     throw error;
   }
 }
@@ -576,7 +494,6 @@ export async function loadAdmin(): Promise<AdminPayload> {
       posts: [],
     };
   }
-  await sweepExpiredPosts();
   const sql = await getSql();
   const rows = await sql<{
     id: string;
@@ -599,7 +516,6 @@ export async function loadAdmin(): Promise<AdminPayload> {
       url: row.url,
       status: row.status === "hidden" ? "hidden" : "visible",
       createdAt: asIso(row.created_at),
-      expiresAt: null,
     })),
   };
 }

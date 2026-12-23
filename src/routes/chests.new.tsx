@@ -1,6 +1,7 @@
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useState, type FormEvent } from "react";
 import { getChestForm, publishChest } from "@/lib/slot.functions";
+import { CHEST_TEXT_LINK_ERROR, containsLink } from "@/lib/url";
 import { ErrorNote, Shell } from "@/components/shell";
 
 export const Route = createFileRoute("/chests/new")({
@@ -11,15 +12,25 @@ export const Route = createFileRoute("/chests/new")({
 
 function NewChestPage() {
   const navigate = useNavigate();
-  const { mine, hasPost } = Route.useLoaderData();
+  const { hasPost } = Route.useLoaderData();
   const [title, setTitle] = useState("");
   const [url, setUrl] = useState("");
   const [description, setDescription] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [titleError, setTitleError] = useState<string | null>(null);
+  const [descriptionError, setDescriptionError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
+    const nextTitleError = containsLink(title) ? CHEST_TEXT_LINK_ERROR : null;
+    const nextDescriptionError = containsLink(description) ? CHEST_TEXT_LINK_ERROR : null;
+    setTitleError(nextTitleError);
+    setDescriptionError(nextDescriptionError);
+    if (nextTitleError || nextDescriptionError) {
+      setError(null);
+      return;
+    }
     setPending(true);
     setError(null);
     const result = await publishChest({ data: { title, url, description } });
@@ -37,8 +48,8 @@ function NewChestPage() {
         <div>
           <h1 className="text-4xl font-semibold">Новый сундук</h1>
           <p className="mt-2 text-muted">
-            Сундук можно добавить только после поста. Ссылка не должна совпадать со ссылкой из поста.
-            Пост удалится через 10 минут после первого перехода по ссылке.
+            Сундук можно добавить только после поста. Ссылка не должна совпадать со ссылкой из твоего
+            поста или предыдущих сундуков.
           </p>
         </div>
         {!hasPost ? (
@@ -48,25 +59,22 @@ function NewChestPage() {
               К ленте
             </Link>
           </div>
-        ) : mine ? (
-          <div className="flex flex-col gap-4">
-            <p className="rounded-xl border border-line bg-surface px-4 py-3 text-sm">Ты уже разместил сундук</p>
-            <Link to="/chests" className="inline-flex min-h-11 items-center font-medium text-accent">
-              К сундукам
-            </Link>
-          </div>
         ) : (
           <form onSubmit={onSubmit} className="flex flex-col gap-4">
             <label className="flex flex-col gap-2 text-sm font-medium">
               Название
               <input
                 value={title}
-                onChange={(event) => setTitle(event.target.value)}
+                onChange={(event) => {
+                  setTitle(event.target.value);
+                  setTitleError(null);
+                }}
                 required
                 minLength={3}
                 maxLength={120}
                 className="min-h-11 w-full rounded-xl border border-line bg-surface-2 px-3 font-normal text-fg"
               />
+              {titleError ? <span className="font-normal text-danger">{titleError}</span> : null}
             </label>
             <label className="flex flex-col gap-2 text-sm font-medium">
               Ссылка
@@ -81,18 +89,24 @@ function NewChestPage() {
                 className="min-h-11 w-full rounded-xl border border-line bg-surface-2 px-3 font-normal text-fg"
               />
               <span className="font-normal text-muted">
-                Ссылка сундука не должна совпадать со ссылкой из твоего поста.
+                Ссылка не должна совпадать со ссылкой из твоего поста или предыдущих сундуков.
               </span>
             </label>
             <label className="flex flex-col gap-2 text-sm font-medium">
               Описание
               <textarea
                 value={description}
-                onChange={(event) => setDescription(event.target.value)}
+                onChange={(event) => {
+                  setDescription(event.target.value);
+                  setDescriptionError(null);
+                }}
                 maxLength={500}
                 rows={4}
                 className="w-full rounded-xl border border-line bg-surface-2 px-3 py-3 font-normal text-fg"
               />
+              {descriptionError ? (
+                <span className="font-normal text-danger">{descriptionError}</span>
+              ) : null}
             </label>
             {error ? <ErrorNote>{error}</ErrorNote> : null}
             <button

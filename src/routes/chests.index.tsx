@@ -18,7 +18,8 @@ function ChestsPage() {
         <div className="flex flex-col gap-3">
           <h1 className="text-4xl font-semibold">Сундуки</h1>
           <p className="text-muted">
-            Своя ссылка на сундук. Она не должна совпадать со ссылкой из твоего поста.
+            Своя ссылка на сундук. Она не должна совпадать со ссылкой из твоего поста или предыдущих
+            сундуков.
           </p>
           {!data.hasPost ? (
             <button
@@ -27,14 +28,6 @@ function ChestsPage() {
               className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-surface-2 px-4 font-semibold text-muted sm:w-auto"
             >
               Сначала размести пост
-            </button>
-          ) : data.mine ? (
-            <button
-              type="button"
-              disabled
-              className="inline-flex min-h-11 w-full items-center justify-center rounded-xl bg-surface-2 px-4 font-semibold text-muted sm:w-auto"
-            >
-              Ты уже разместил сундук
             </button>
           ) : (
             <Link
@@ -70,11 +63,6 @@ function ChestsPage() {
                   <time className="text-muted tabular-nums" dateTime={chest.createdAt}>
                     {formatWhen(chest.createdAt)}
                   </time>
-                  {chest.expiresAt ? (
-                    <p className="text-muted">Пост удалится {formatWhen(chest.expiresAt)}</p>
-                  ) : (
-                    <p className="text-muted">Пост удалится через 10 минут после первого перехода по ссылке.</p>
-                  )}
                 </div>
               </li>
             ))}

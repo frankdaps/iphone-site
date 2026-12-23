@@ -126,9 +126,6 @@ function FeedPage() {
                   <time className="text-muted tabular-nums" dateTime={post.createdAt}>
                     {formatWhen(post.createdAt)}
                   </time>
-                  {post.expiresAt ? (
-                    <p className="text-muted">Удалится {formatWhen(post.expiresAt)}</p>
-                  ) : null}
                 </div>
               </li>
             ))}
