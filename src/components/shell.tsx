@@ -42,9 +42,6 @@ export function Shell({ children }: { children: ReactNode }) {
       <main className="mx-auto w-full max-w-xl px-4 py-8">{children}</main>
       <footer className="mx-auto w-full max-w-xl px-4 pb-10 text-sm text-muted">
         <p>Перейди по ссылке, чтобы открыть слот на пост. Один переход — один пост.</p>
-        <Link to="/admin" className="mt-3 inline-flex min-h-11 items-center text-muted">
-          Админ
-        </Link>
       </footer>
     </div>
   );

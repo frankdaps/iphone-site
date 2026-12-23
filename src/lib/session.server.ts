@@ -1,25 +1,15 @@
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { getCookie, getRequestProtocol, setCookie } from "@tanstack/react-start/server";
 import { getSql } from "@/lib/db";
 
 const SID = "sid";
-const ADMIN = "admin_ok";
+const ADMIN_COOKIE = "admin_session";
+const ADMIN_SALT = "zachem-iphone-admin";
 const YEAR = 60 * 60 * 24 * 365;
-
-export const DEFAULT_ADMIN_PASSWORD = "slot-admin";
+const WEEK = 60 * 60 * 24 * 7;
 
 export function sha256(value: string): string {
   return createHash("sha256").update(value).digest("hex");
-}
-
-export function adminPassword(): string {
-  const fromEnv = process.env.ADMIN_PASSWORD?.trim();
-  return fromEnv && fromEnv.length > 0 ? fromEnv : DEFAULT_ADMIN_PASSWORD;
-}
-
-export function adminUsesDefault(): boolean {
-  const fromEnv = process.env.ADMIN_PASSWORD?.trim();
-  return !fromEnv;
 }
 
 function cookieSecure(): boolean {
@@ -50,6 +40,42 @@ function writeCookie(name: string, value: string, maxAge: number): string {
   return parts.join("; ");
 }
 
+function hashesEqual(left: string, right: string): boolean {
+  const a = Buffer.from(left);
+  const b = Buffer.from(right);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+function expectedAdminToken(): string | null {
+  const password = process.env.ADMIN_PASSWORD?.trim();
+  if (!password) return null;
+  return sha256(password + ADMIN_SALT);
+}
+
+export function getAdminSession(): boolean {
+  const token = getCookie(ADMIN_COOKIE);
+  const expected = expectedAdminToken();
+  if (!token || !expected) return false;
+  return hashesEqual(token, expected);
+}
+
+export function checkAdminPassword(password: string): boolean {
+  const expected = process.env.ADMIN_PASSWORD?.trim();
+  if (!expected || !password) return false;
+  return hashesEqual(sha256(password), sha256(expected));
+}
+
+export function grantAdmin(): void {
+  const token = expectedAdminToken();
+  if (!token) return;
+  writeCookie(ADMIN_COOKIE, token, WEEK);
+}
+
+export function clearAdmin(): void {
+  writeCookie(ADMIN_COOKIE, "", 0);
+}
+
 export function fingerprint(request: Request): { ipHash: string; uaHash: string } {
   const forwarded = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
   const ip = forwarded || request.headers.get("x-real-ip") || "unknown";
@@ -75,15 +101,5 @@ export async function ensureUser(): Promise<{ id: string; freshCookie: string | 
 }
 
 export function isAdmin(): boolean {
-  const token = getCookie(ADMIN);
-  if (!token) return false;
-  return token === sha256(`admin:${adminPassword()}`);
-}
-
-export function grantAdmin(): void {
-  writeCookie(ADMIN, sha256(`admin:${adminPassword()}`), 60 * 60 * 12);
-}
-
-export function clearAdmin(): void {
-  writeCookie(ADMIN, "", 0);
+  return getAdminSession();
 }

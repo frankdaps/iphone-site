@@ -63,12 +63,12 @@ export const publishChest = createServerFn({ method: "POST" })
     return createChest(data);
   });
 
-export const getAdmin = createServerFn({ method: "GET" }).handler(async () => {
-  const { loadAdmin } = await import("@/lib/slot.server");
-  return loadAdmin();
+export const getAdminSession = createServerFn({ method: "GET" }).handler(async () => {
+  const { getAdminSession: read } = await import("@/lib/session.server");
+  return { authed: read() };
 });
 
-export const signInAdmin = createServerFn({ method: "POST" })
+export const checkAdminPassword = createServerFn({ method: "POST" })
   .validator((data: unknown) => {
     const password =
       data && typeof data === "object" && "password" in data && typeof data.password === "string"
@@ -80,6 +80,11 @@ export const signInAdmin = createServerFn({ method: "POST" })
     const { loginAdmin } = await import("@/lib/slot.server");
     return loginAdmin(data.password);
   });
+
+export const getAdmin = createServerFn({ method: "GET" }).handler(async () => {
+  const { loadAdmin } = await import("@/lib/slot.server");
+  return loadAdmin();
+});
 
 export const signOutAdmin = createServerFn({ method: "POST" }).handler(async () => {
   const { logoutAdmin } = await import("@/lib/slot.server");
@@ -97,4 +102,30 @@ export const setPostVisibility = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { togglePost } = await import("@/lib/slot.server");
     return togglePost(data.postId);
+  });
+
+export const deleteChest = createServerFn({ method: "POST" })
+  .validator((data: unknown) => {
+    const chestId =
+      data && typeof data === "object" && "chestId" in data && typeof data.chestId === "string"
+        ? data.chestId
+        : "";
+    return { chestId };
+  })
+  .handler(async ({ data }) => {
+    const { deleteChest: remove } = await import("@/lib/slot.server");
+    return remove(data.chestId);
+  });
+
+export const setChestVisibility = createServerFn({ method: "POST" })
+  .validator((data: unknown) => {
+    const chestId =
+      data && typeof data === "object" && "chestId" in data && typeof data.chestId === "string"
+        ? data.chestId
+        : "";
+    return { chestId };
+  })
+  .handler(async ({ data }) => {
+    const { toggleChest } = await import("@/lib/slot.server");
+    return toggleChest(data.chestId);
   });

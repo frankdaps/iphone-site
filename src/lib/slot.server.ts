@@ -2,14 +2,13 @@ import { getSql } from "@/lib/db";
 import { CHEST_TEXT_LINK_ERROR, containsLink, normalizeUrl } from "@/lib/url";
 import { cooldownText } from "@/lib/copy";
 import {
-  adminUsesDefault,
   clearAdmin,
-  DEFAULT_ADMIN_PASSWORD,
   ensureUser,
   fingerprint,
+  getAdminSession,
   grantAdmin,
+  checkAdminPassword,
   isAdmin,
-  adminPassword,
 } from "@/lib/session.server";
 
 export type PostCard = {
@@ -42,6 +41,15 @@ export type ChestsPayload = {
 };
 
 export type AdminPost = PostCard & { status: "visible" | "hidden" };
+
+export type AdminChest = {
+  id: string;
+  title: string;
+  url: string;
+  description: string | null;
+  status: "visible" | "hidden";
+  createdAt: string;
+};
 
 export type ActionResult = { ok: true } | { ok: false; error: string };
 
@@ -476,24 +484,18 @@ export async function createChest(input: {
 export type AdminPayload =
   | {
       authed: false;
-      defaultPassword: string | null;
       posts: [];
+      chests: [];
     }
   | {
       authed: true;
-      defaultPassword: null;
       posts: AdminPost[];
+      chests: AdminChest[];
     };
 
 export async function loadAdmin(): Promise<AdminPayload> {
   await ensureUser();
-  if (!isAdmin()) {
-    return {
-      authed: false,
-      defaultPassword: adminUsesDefault() ? DEFAULT_ADMIN_PASSWORD : null,
-      posts: [],
-    };
-  }
+  if (!getAdminSession()) return { authed: false, posts: [], chests: [] };
   const sql = await getSql();
   const rows = await sql<{
     id: string;
@@ -507,9 +509,21 @@ export async function loadAdmin(): Promise<AdminPayload> {
     order by created_at desc
     limit 200
   `;
+  const chests = await sql<{
+    id: string;
+    title: string;
+    url: string;
+    description: string | null;
+    status: string;
+    created_at: unknown;
+  }>`
+    select id::text as id, title, url, description, status, created_at
+    from chests
+    order by created_at desc
+    limit 200
+  `;
   return {
     authed: true,
-    defaultPassword: null,
     posts: rows.map((row) => ({
       id: row.id,
       story: row.story,
@@ -517,11 +531,19 @@ export async function loadAdmin(): Promise<AdminPayload> {
       status: row.status === "hidden" ? "hidden" : "visible",
       createdAt: asIso(row.created_at),
     })),
+    chests: chests.map((row) => ({
+      id: row.id,
+      title: row.title,
+      url: row.url,
+      description: row.description ? asText(row.description) : null,
+      status: row.status === "hidden" ? "hidden" : "visible",
+      createdAt: asIso(row.created_at),
+    })),
   };
 }
 
 export async function loginAdmin(password: string): Promise<ActionResult> {
-  if (password !== adminPassword()) return { ok: false, error: "Неверный пароль" };
+  if (!checkAdminPassword(password)) return { ok: false, error: "Неверный пароль" };
   grantAdmin();
   return { ok: true };
 }
@@ -542,5 +564,30 @@ export async function togglePost(postId: string): Promise<ActionResult> {
     returning id::text as id
   `;
   if (!rows[0]) return { ok: false, error: "Пост не найден" };
+  return { ok: true };
+}
+
+export async function deleteChest(chestId: string): Promise<ActionResult> {
+  if (!isAdmin()) return { ok: false, error: "Нет доступа" };
+  if (!/^[0-9a-f-]{36}$/i.test(chestId)) return { ok: false, error: "Сундук не найден" };
+  const sql = await getSql();
+  const rows = await sql<{ id: string }>`
+    delete from chests where id = ${chestId}::uuid returning id::text as id
+  `;
+  if (!rows[0]) return { ok: false, error: "Сундук не найден" };
+  return { ok: true };
+}
+
+export async function toggleChest(chestId: string): Promise<ActionResult> {
+  if (!isAdmin()) return { ok: false, error: "Нет доступа" };
+  if (!/^[0-9a-f-]{36}$/i.test(chestId)) return { ok: false, error: "Сундук не найден" };
+  const sql = await getSql();
+  const rows = await sql<{ id: string }>`
+    update chests
+    set status = case when status = 'visible' then 'hidden' else 'visible' end
+    where id = ${chestId}::uuid
+    returning id::text as id
+  `;
+  if (!rows[0]) return { ok: false, error: "Сундук не найден" };
   return { ok: true };
 }
