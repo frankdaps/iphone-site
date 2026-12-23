@@ -7,6 +7,7 @@ import {
   fingerprint,
   getAdminSession,
   grantAdmin,
+  adminConfigured,
   checkAdminPassword,
   isAdmin,
 } from "@/lib/session.server";
@@ -484,18 +485,22 @@ export async function createChest(input: {
 export type AdminPayload =
   | {
       authed: false;
+      configured: boolean;
       posts: [];
       chests: [];
     }
   | {
       authed: true;
+      configured: true;
       posts: AdminPost[];
       chests: AdminChest[];
     };
 
 export async function loadAdmin(): Promise<AdminPayload> {
   await ensureUser();
-  if (!getAdminSession()) return { authed: false, posts: [], chests: [] };
+  if (!getAdminSession()) {
+    return { authed: false, configured: adminConfigured(), posts: [], chests: [] };
+  }
   const sql = await getSql();
   const rows = await sql<{
     id: string;
@@ -524,6 +529,7 @@ export async function loadAdmin(): Promise<AdminPayload> {
   `;
   return {
     authed: true,
+    configured: true,
     posts: rows.map((row) => ({
       id: row.id,
       story: row.story,
@@ -543,6 +549,7 @@ export async function loadAdmin(): Promise<AdminPayload> {
 }
 
 export async function loginAdmin(password: string): Promise<ActionResult> {
+  if (!adminConfigured()) return { ok: false, error: "Админка не настроена" };
   if (!checkAdminPassword(password)) return { ok: false, error: "Неверный пароль" };
   grantAdmin();
   return { ok: true };

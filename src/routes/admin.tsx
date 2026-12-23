@@ -7,7 +7,12 @@ import { ErrorNote, Shell } from "@/components/shell";
 export const Route = createFileRoute("/admin")({
   loader: async () => {
     const session = await getAdminSession();
-    if (!session.authed) return { authed: false as const, posts: [] as const, chests: [] as const };
+    if (!session.authed) {
+      const locked = await getAdmin();
+      return locked.authed
+        ? { authed: false as const, configured: false, posts: [] as const, chests: [] as const }
+        : locked;
+    }
     return getAdmin();
   },
   head: () => ({ meta: [{ title: "Админ — Зачем iPhone" }] }),
@@ -90,9 +95,10 @@ function AdminPage() {
                 className="min-h-11 rounded-xl border border-line bg-surface-2 px-3 font-normal"
               />
             </label>
+            {!data.configured ? <ErrorNote>Админка не настроена</ErrorNote> : null}
             <button
               type="submit"
-              disabled={pending}
+              disabled={pending || !data.configured}
               className="inline-flex min-h-11 items-center justify-center rounded-xl bg-accent px-4 font-semibold text-accent-ink disabled:opacity-60"
             >
               Войти

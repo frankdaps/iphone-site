@@ -47,6 +47,10 @@ function hashesEqual(left: string, right: string): boolean {
   return timingSafeEqual(a, b);
 }
 
+export function adminConfigured(): boolean {
+  return Boolean(process.env.ADMIN_PASSWORD?.trim());
+}
+
 function expectedAdminToken(): string | null {
   const password = process.env.ADMIN_PASSWORD?.trim();
   if (!password) return null;
